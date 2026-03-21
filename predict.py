@@ -65,7 +65,7 @@ class NewsPredictor:
         if processed_text in self.feedback_map:
             label = self.feedback_map[processed_text]
             outcome = self.output_label(label)
-            return {name: f"{outcome} (Learned)" for name in self.models.keys()}
+            return {name: f"{outcome}" for name in self.models.keys()}
         
         input_data = pd.DataFrame({"text":[processed_text]})
         new_xv_test = self.vectorizer.transform(input_data["text"])

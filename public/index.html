@@ -1,122 +1,14 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Smart News Verifier | Home</title>
-<link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="Responsiveness.css">
-</head>
-
-<body>
-<div class="page-container">
-
-    <!-- Top Header -->
-    <div class="top-bar">
-        <p>Smart News Verifier</p>
-    </div>
-
-    <!-- Main Header -->
-    <header>
-        <div class="logo">
-            <img src="https://th.bing.com/th/id/R.d666a49543121175049fc1e28fedd510?rik=jfIWuzlnQ6LEgg&pid=ImgRaw&r=0" alt="Logo">
-            <h1>Smart News Verifier</h1>
-        </div>
-
-        <!-- Desktop Navigation -->
-        <nav class="navbar">
-            <ul id="nav-links">
-                <li><a href="index.html" class="active">Home</a></li>
-                <li><a href="upload.html">Verifier</a></li>
-            </ul>
-        </nav>
-
-<!-- Hamburger Menu (Mobile) -->
-        <button class="hamburger" id="hamburger">&#9776;</button>
-           <div class="sidebar" id="sidebar">
-                <a href="index.html">Home</a>
-                <a href="upload.html">Verifier</a>
-           </div>
-            <div class="overlay" id="overlay"></div>
-        <!-- Sidebar Menu (Mobile) -->
-    </header>
-
-    <hr class="header-line">
-
-    <!-- Hero Section -->
-    <section class="hero">
-        <div class="hero-content">
-            <h2>Welcome to Smart News Verifier</h2>
-            <!-- <p>Try any dress virtually!</p> -->
-            <button class="admissions-btn" onclick="window.location.href='upload.html'">EXPLORE</button>
-        </div>
-
-        
-        <div class="hero-image">
-            <!-- <img src="/photoes/Hero.png" alt="Try-On Model"> -->
-        </div>
-    </section>
-
-</div>
-
-<!-- Footer -->
-<footer class="footer">
-    <div class="footer-content">
-        <p>Contact Us</p>
-        <ul class="footer-links">
-            <li>
-                <a href="tel:+923053473819">
-                    <img src="/photoes/Call-Icon.png" alt="Call" width="30" height="30">
-                </a>
-            </li>
-            <li>
-                <a href="mailto:hasham14fw@gmail.com">
-                    <img src="/photoes/Mail-Icon.png" alt="Mail" width="30" height="30">
-                </a>
-            </li>
-            <li>
-                <a href="https://www.facebook.com" target="_blank" rel="noopener noreferrer">
-                    <img src="/photoes/Facebook-Icon.png" alt="Facebook" width="30" height="30">
-                </a>
-            </li>
-            <li>
-                <a href="https://wa.me/923270222414" target="_blank" rel="noopener noreferrer">
-                    <img src="/photoes/Whatsapp-Icon.png" alt="WhatsApp" width="30" height="30">
-                </a>
-            </li>
-            <li>
-                <a href="https://www.instagram.com" target="_blank" rel="noopener noreferrer">
-                    <img src="" alt="Instagram" width="30" height="30">
-                </a>
-            </li>
-        </ul>
-    </div>
-    <div class="footer-dev">
-        <p>Developed in Air University Islamabad</p>
-    </div>
-</footer>
-
-<script>
-    document.addEventListener('DOMContentLoaded', () => {
-    // Get elements
-    const hamburger = document.getElementById("hamburger");
-    const sidebar = document.getElementById("sidebar");
-    const overlay = document.getElementById("overlay");
-
-    // Toggle sidebar when hamburger is clicked
-    hamburger.addEventListener("click", () => {
-        sidebar.classList.toggle("active");  // slide in/out
-        overlay.classList.toggle("show");    // show/hide overlay
-    });
-
-    // Close sidebar when overlay is clicked
-    overlay.addEventListener("click", () => {
-        sidebar.classList.remove("active");  // hide sidebar
-        overlay.classList.remove("show");    // hide overlay
-    });
-});
-
-</script>
-
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fake News Verifier</title>
+    <script type="module" crossorigin src="/assets/index-BLOgYa8I.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-Bnprg6gE.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
 </html>
