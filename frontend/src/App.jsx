@@ -1,10 +1,11 @@
 import React, { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ShieldCheck, Upload, FileText, CheckCircle, AlertTriangle, XCircle, HelpCircle, Search, Loader, ArrowRight, Info, Mail } from 'lucide-react';
+import { ShieldCheck, Upload, FileText, CheckCircle, AlertTriangle, XCircle, HelpCircle, Search, Loader, ArrowRight, Info, Mail, Menu, X } from 'lucide-react';
 import './App.css';
 
 function App() {
   const [activeTab, setActiveTab] = useState('home');
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
   const [extractedText, setExtractedText] = useState('');
@@ -355,12 +356,35 @@ function App() {
           <ShieldCheck className="icon-glow" size={28} />
           <span>SmartVerifier</span>
         </div>
-        <div className="nav-links d-none d-md-flex">
+        
+        {/* Desktop Nav */}
+        <div className="nav-links desktop-nav">
           <div className={`nav-item ${activeTab === 'home' ? 'active' : ''}`} onClick={() => setActiveTab('home')}>Home</div>
           <div className={`nav-item ${activeTab === 'verifier' ? 'active' : ''}`} onClick={() => setActiveTab('verifier')}>Verifier</div>
           <div className={`nav-item ${activeTab === 'about' ? 'active' : ''}`} onClick={() => setActiveTab('about')}>About</div>
         </div>
+
+        {/* Mobile Hamburger Icon */}
+        <div className="mobile-toggle" onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}>
+          {isMobileMenuOpen ? <X size={28} className="icon-glow" /> : <Menu size={28} className="icon-glow" />}
+        </div>
       </nav>
+
+      {/* Mobile Menu Overlay */}
+      <AnimatePresence>
+        {isMobileMenuOpen && (
+          <motion.div 
+            initial={{ opacity: 0, y: -20, height: 0 }}
+            animate={{ opacity: 1, y: 0, height: 'auto' }}
+            exit={{ opacity: 0, y: -20, height: 0 }}
+            className="mobile-nav glass"
+          >
+            <div className={`mobile-nav-item ${activeTab === 'home' ? 'active' : ''}`} onClick={() => {setActiveTab('home'); setIsMobileMenuOpen(false);}}>Home</div>
+            <div className={`mobile-nav-item ${activeTab === 'verifier' ? 'active' : ''}`} onClick={() => {setActiveTab('verifier'); setIsMobileMenuOpen(false);}}>Verifier</div>
+            <div className={`mobile-nav-item ${activeTab === 'about' ? 'active' : ''}`} onClick={() => {setActiveTab('about'); setIsMobileMenuOpen(false);}}>About</div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Main Content Area */}
       <main style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
