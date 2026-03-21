@@ -107,15 +107,18 @@
 .mobile-nav {
   display: none;
   flex-direction: column;
-  position: absolute;
-  top: 100%;
-  left: 0;
-  width: 100%;
+  position: fixed;
+  top: 72px;
+  right: 0;
+  width: 250px;
+  height: calc(100vh - 72px);
+  max-width: 80vw;
   background: var(--surface);
   backdrop-filter: blur(16px);
-  border-bottom: 1px solid var(--surface-border);
+  border-left: 1px solid var(--surface-border);
   z-index: 99;
-  overflow: hidden;
+  overflow-y: auto;
+  box-shadow: -5px 0 20px rgba(0,0,0,0.2);
 }
 
 .mobile-nav-item {
