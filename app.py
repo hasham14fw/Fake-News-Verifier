@@ -5,7 +5,7 @@ if sys.stdout.encoding != 'utf-8':
 import secrets
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
-import easyocr
+# import easyocr # DISABLED FOR MEMORY
 from predict import NewsPredictor
 from verifier import NewsVerifier
 
@@ -14,10 +14,9 @@ app = Flask(__name__, static_folder='public')
 CORS(app)
 
 # Initialize Models (Lazy loading or startup loading)
-print("Loading OCR Model...")
-# gpu=False for better compatibility on standard machines without CUDA
-reader = easyocr.Reader(['en'], gpu=False) 
-print("OCR Model Loaded.")
+# print("Loading OCR Model...")
+# reader = easyocr.Reader(['en'], gpu=False) 
+# print("OCR Model Loaded.")
 
 print("Loading News Predictor...")
 predictor = NewsPredictor()
@@ -38,34 +37,43 @@ def serve_static(path):
 
 @app.route('/api/ocr', methods=['POST'])
 def ocr_endpoint():
-    if 'image' not in request.files:
-        return jsonify({'success': False, 'error': 'No image file provided'}), 400
-    
-    file = request.files['image']
-    if file.filename == '':
-        return jsonify({'success': False, 'error': 'No selected file'}), 400
+    # TEMPORARY OUT-OF-MEMORY KILLSWITCH
+    return jsonify({
+        'success': False, 
+        'error': 'Due to backend server memory limitations on the free tier (512MB RAM), the Optical Character Recognition (OCR) deep learning module has been temporarily disabled by developers. Please manually type or paste the news claim into the text box instead!'
+    }), 400
 
-    try:
-        # Save temporarily
-        temp_filename = f"temp_{secrets.token_hex(8)}.jpg"
-        file.save(temp_filename)
-        
-        # Perform OCR
-        # detail=0 returns just the list of text strings
-        result = reader.readtext(temp_filename, detail=0)
-        text = " ".join(result)
-        
-        # Cleanup
-        os.remove(temp_filename)
-        
-        if not text.strip():
-             return jsonify({'success': False, 'error': 'No text detected in image'}), 200
-
-        return jsonify({'success': True, 'text': text})
-
-    except Exception as e:
-        print(f"OCR Error: {e}")
-        return jsonify({'success': False, 'error': str(e)}), 500
+    # =========================================================================
+    # DISABLED OCR LOGIC BELOW (Uncomment when deployed on a server with >1GB RAM)
+    # =========================================================================
+    # if 'image' not in request.files:
+    #     return jsonify({'success': False, 'error': 'No image file provided'}), 400
+    # 
+    # file = request.files['image']
+    # if file.filename == '':
+    #     return jsonify({'success': False, 'error': 'No selected file'}), 400
+    # 
+    # try:
+    #     # Save temporarily
+    #     temp_filename = f"temp_{secrets.token_hex(8)}.jpg"
+    #     file.save(temp_filename)
+    #     
+    #     # Perform OCR
+    #     # detail=0 returns just the list of text strings
+    #     result = reader.readtext(temp_filename, detail=0)
+    #     text = " ".join(result)
+    #     
+    #     # Cleanup
+    #     os.remove(temp_filename)
+    #     
+    #     if not text.strip():
+    #          return jsonify({'success': False, 'error': 'No text detected in image'}), 200
+    # 
+    #     return jsonify({'success': True, 'text': text})
+    # 
+    # except Exception as e:
+    #     print(f"OCR Error: {e}")
+    #     return jsonify({'success': False, 'error': str(e)}), 500
 
 @app.route('/api/verify_news', methods=['POST'])
 def verify_endpoint():

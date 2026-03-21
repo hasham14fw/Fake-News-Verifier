@@ -6,9 +6,5 @@ scikit-learn
 requests
 flask
 flask-cors
-easyocr
-torch
-torchvision
-torchaudio
 duckduckgo-search
 gunicorn
