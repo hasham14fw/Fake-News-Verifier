@@ -134,13 +134,13 @@
 }
 
 /* Responsiveness */
-@media (max-width: 768px) {
+@media (max-width: 1024px) {
   .desktop-nav {
     display: none !important;
   }
   
   .mobile-toggle {
-    display: block;
+    display: block !important;
   }
   
   .mobile-nav {
