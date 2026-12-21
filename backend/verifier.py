@@ -6,6 +6,7 @@ import html
 import json
 import logging
 import re
+import threading
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 import urllib.parse
@@ -56,11 +57,25 @@ ALIVE_TERMS: Set[str] = {"alive", "living", "survived", "survives"}
 
 # Patterns indicating a death/tragedy article refers to a relative, third party, or non-death threat.
 _RE_RELATIONAL_DEATH = re.compile(
-    r"\b(?:wife|husband|mother|mom|father|dad|son|daughter|brother|sister|uncle|aunt|"
-    r"grandfather|grandmother|cousin|nephew|niece|emir|king|queen|friend|aide|ally|leader)"
-    r"(?:'s|’s)?\s+(?:death|demise|passing|funeral)\b"
-    r"|\b(?:wife|mother|father|son|daughter|brother|sister)\s+(?:of\s+[^.,;]{1,50})?\b(?:dies|died|is dead|passed away|passes away)\b"
-    r"|\b(?:condole|condolence|condolences|mourn|mourns|mourned|parole after|death penalty|death threat|death threats|death row|near[- ]death|sentenced to death|threatened with death)\b",
+    r"\b(?:wife|husband|mother|mom|mama|father|dad|son|daughter|brother|sister|uncle|aunt|"
+    r"grandfather|grandmother|grandma|grandpa|cousin|nephew|niece|spouse|widow|begum|"
+    r"emir|king|queen|friend|aide|ally|leader)(?:'s|’s)?\s+(?:[A-Za-z.,'-]+\s+){0,5}"
+    r"(?:death|demise|passing|funeral|dies|died|is dead|dead|passed away|passes away)\b"
+    r"|\b(?:wife|husband|mother|mom|mama|father|dad|son|daughter|brother|sister|uncle|aunt|begum)\s+of\b"
+    r"[^.;]{0,70}\b(?:death|demise|passing|funeral|dies|died|is dead|dead|passed away|passes away)\b"
+    r"|\b(?:condole|condolence|condolences|mourn|mourns|mourned|parole after|death penalty|"
+    r"death threat|death threats|death row|near[- ]death|sentenced to death|threatened with death)\b",
+    re.IGNORECASE,
+)
+
+_RE_POSSESSIVE_DEATH = re.compile(
+    r"\b([a-z]{3,})(?:'s|’s)\s+(?:death|demise|passing|funeral)\b",
+    re.IGNORECASE,
+)
+
+_RE_COPULA_OR_VERB = re.compile(
+    r"\b(?:is|are|was|were|has|have|had|died|dies|dead|passed|arrested|detained|"
+    r"won|wins|resigned|became|admitted|bought|cures|cured|alive)\b",
     re.IGNORECASE,
 )
 
@@ -128,9 +143,13 @@ class NewsVerifier:
         "User-Agent": "SmartVerifier/2.0 (Educational Fact-Check Project; python-requests)"
     }
 
-    def __init__(self, enable_llm_context: bool = True) -> None:
+    def __init__(self, enable_llm_context: bool = True, enable_cache: bool = True, cache_ttl_seconds: int = 600) -> None:
         settings = get_settings()
         self.gemini_model = settings.gemini_model
+        self.enable_cache = enable_cache
+        self.cache_ttl_seconds = cache_ttl_seconds
+        self._cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._cache_lock = threading.Lock()
         api_key = (settings.gemini_api_key or "").strip()
         self._has_valid_gemini = bool(
             enable_llm_context
@@ -263,23 +282,38 @@ class NewsVerifier:
             if ent not in seen_ent and len(ent) > 2:
                 seen_ent.add(ent)
                 unique_entities.append(ent)
-        unique_entities.sort(key=lambda e: (len(e.split()) == 1, -len(e)))
 
-        # Predicate/content tokens excluding entity tokens when we have predicates.
-        entity_word_set = {w for ent in unique_entities for w in ent.split()}
+        # Fallback for lowercase inputs (e.g. "nawaz sharif is dead", "imran khan died"):
+        # infer the subject phrase preceding the main verb/copula so Wikipedia & subject matching still work.
         all_content = [
             tok.lower()
             for tok in raw_tokens
             if len(tok) > 2 and tok.lower() not in STOPWORDS
         ]
+        claim_is_death = any(w in DEATH_TERMS for w in all_content)
+        claim_has_negation = bool(re.search(r"\b(?:not|never|didn't|did not|isn't|is not|no)\b", combined, re.I))
+        claim_is_alive = any(w in ALIVE_TERMS for w in all_content) and not claim_has_negation
+
+        if not unique_entities:
+            verb_match = _RE_COPULA_OR_VERB.search(combined)
+            if verb_match and verb_match.start() > 0:
+                subj_tokens = [
+                    tok.lower()
+                    for tok in re.findall(r"[A-Za-z'-]+", combined[: verb_match.start()])
+                    if tok.lower() not in STOPWORDS and len(tok) > 2
+                ]
+                if len(subj_tokens) >= 2 or ((claim_is_death or claim_is_alive) and len(subj_tokens) >= 1):
+                    unique_entities.append(" ".join(subj_tokens[:4]))
+
+        unique_entities.sort(key=lambda e: (len(e.split()) == 1, -len(e)))
+
+        # Predicate/content tokens excluding entity tokens when we have predicates.
+        entity_word_set = {w for ent in unique_entities for w in ent.split()}
         predicates = [w for w in all_content if w not in entity_word_set]
         if not predicates:
             predicates = all_content
 
         claim_years = [int(y) for y in _RE_YEAR.findall(combined)]
-        claim_is_death = any(w in DEATH_TERMS for w in all_content)
-        claim_has_negation = bool(re.search(r"\b(?:not|never|didn't|did not|isn't|is not|no)\b", combined, re.I))
-        claim_is_alive = any(w in ALIVE_TERMS for w in all_content) and not claim_has_negation
 
         return {
             "combined": combined,
@@ -429,14 +463,28 @@ class NewsVerifier:
                     slug_parts.append(word)
             title_slug = "_".join(slug_parts)
             url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(title_slug)}"
-            resp = requests.get(url, headers=self.WIKI_HEADERS, timeout=5)
+            resp = None
+            for attempt in range(2):
+                try:
+                    resp = requests.get(url, headers=self.WIKI_HEADERS, timeout=7)
+                    if resp.status_code in {429, 500, 502, 503, 504} and attempt == 0:
+                        time.sleep(0.5)
+                        continue
+                    break
+                except Exception:
+                    if attempt == 0:
+                        time.sleep(0.5)
+                        continue
+                    return None
+            if resp is None:
+                return None
             if resp.status_code == 404:
                 # Try MediaWiki opensearch to resolve alternate titles (e.g., "Begum Kulsoom Nawaz")
                 search_url = (
                     f"https://en.wikipedia.org/w/api.php?action=opensearch&search="
                     f"{urllib.parse.quote(' '.join(slug_parts))}&limit=1&format=json"
                 )
-                sr = requests.get(search_url, headers=self.WIKI_HEADERS, timeout=5)
+                sr = requests.get(search_url, headers=self.WIKI_HEADERS, timeout=6)
                 if sr.ok:
                     arr = sr.json()
                     if isinstance(arr, list) and len(arr) >= 2 and arr[1]:
@@ -444,7 +492,7 @@ class NewsVerifier:
                         resp = requests.get(
                             f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(resolved_slug)}",
                             headers=self.WIKI_HEADERS,
-                            timeout=5,
+                            timeout=7,
                         )
             if resp.status_code != 200:
                 return None
@@ -538,7 +586,7 @@ class NewsVerifier:
 
             if wiki_future is not None:
                 try:
-                    wiki_summary = wiki_future.result(timeout=6)
+                    wiki_summary = wiki_future.result(timeout=10)
                 except Exception:
                     wiki_summary = None
 
@@ -547,9 +595,14 @@ class NewsVerifier:
                 item["query_kind"] = "claim"
                 articles.append(item)
 
-        # Deduplicate while preserving query priority: claim > factcheck > entity, and trusted outlets first.
+        # Deduplicate deterministically: kind priority, trusted outlets first, then normalized title.
         kind_rank = {"claim": 0, "factcheck": 1, "entity": 2}
-        articles.sort(key=lambda a: kind_rank.get(a.get("query_kind", "claim"), 3))
+        articles.sort(
+            key=lambda a: (
+                kind_rank.get(a.get("query_kind", "claim"), 3),
+                re.sub(r"\W+", " ", _normalize_quotes(a.get("title") or "").lower()).strip(),
+            )
+        )
 
         by_kind_buckets: Dict[str, List[Dict[str, Any]]] = {"claim": [], "factcheck": [], "entity": []}
         seen_titles: Set[str] = set()
@@ -569,9 +622,9 @@ class NewsVerifier:
 
         # Take up to 7 direct claim results (trusted first), up to 3 fact-check results, and up to 2 entity results.
         prioritized: List[Dict[str, Any]] = []
-        prioritized.extend(sorted(by_kind_buckets["claim"], key=lambda a: not a["is_trusted"])[:7])
-        prioritized.extend(sorted(by_kind_buckets["factcheck"], key=lambda a: not a["is_trusted"])[:3])
-        prioritized.extend(sorted(by_kind_buckets["entity"], key=lambda a: not a["is_trusted"])[:2])
+        prioritized.extend(sorted(by_kind_buckets["claim"], key=lambda a: (not a["is_trusted"], a["title"].lower()))[:7])
+        prioritized.extend(sorted(by_kind_buckets["factcheck"], key=lambda a: (not a["is_trusted"], a["title"].lower()))[:3])
+        prioritized.extend(sorted(by_kind_buckets["entity"], key=lambda a: (not a["is_trusted"], a["title"].lower()))[:2])
         return prioritized[:12], wiki_summary
 
     @staticmethod
@@ -645,9 +698,30 @@ class NewsVerifier:
                     "context_reason": "Article explicitly debunks, denies, or refutes the claim.",
                 }
 
-        # 4. Guard against death claims matching relative deaths ("wife's death"), condolences, or threats
-        if profile["claim_is_death"] and _RE_RELATIONAL_DEATH.search(combined_lower):
-            primary_ent = entities[0] if entities else ""
+        # 4. Guard against death claims matching relative deaths ("wife's death", "mother dies"),
+        # third-party possessives ("Bhutto's death"), condolences, or threats
+        primary_ent = entities[0] if entities else ""
+        primary_last_word = primary_ent.split()[-1] if primary_ent else ""
+        possessive_match = _RE_POSSESSIVE_DEATH.search(combined_lower) if profile["claim_is_death"] else None
+        other_person_possessive_death = bool(
+            possessive_match
+            and primary_last_word
+            and possessive_match.group(1).lower() != primary_last_word.lower()
+        )
+        # Also block "<entity>'s <relative> ... dies/dead" (e.g. "Nawaz Sharif's mother Shamim Akhtar dies")
+        subject_relative_death = bool(
+            primary_last_word
+            and re.search(
+                rf"\b(?:{re.escape(primary_ent)}|{re.escape(primary_last_word)})(?:'s|’s)\s+(?:wife|husband|mother|mom|mama|father|dad|son|daughter|brother|sister|uncle|aunt|cousin|begum)\b",
+                combined_lower,
+            )
+        )
+
+        if profile["claim_is_death"] and (
+            _RE_RELATIONAL_DEATH.search(combined_lower)
+            or other_person_possessive_death
+            or subject_relative_death
+        ):
             # Allow appositives like "Kulsoom Nawaz: Ex-Pakistan PM's wife dies in London" when primary entity leads the headline.
             subject_is_headline_lead = bool(
                 primary_ent
@@ -657,22 +731,20 @@ class NewsVerifier:
             relational_object = bool(
                 primary_ent
                 and re.search(
-                    rf"\b(?:wife|husband|mother|mom|father|dad|son|daughter|brother|sister|uncle|aunt|friend|aide|ally)\s+of\b[^.;:]{{0,50}}\b{re.escape(primary_ent)}\b",
+                    rf"\b(?:wife|husband|mother|mom|mama|father|dad|son|daughter|brother|sister|uncle|aunt|friend|aide|ally)\s+of\b[^.;:]{{0,65}}\b{re.escape(primary_ent)}\b",
                     combined_lower,
                 )
             )
             direct_subject_death = bool(
                 not relational_object
+                and not subject_relative_death
+                and not other_person_possessive_death
                 and (
                     subject_is_headline_lead
                     or (
                         primary_ent
                         and re.search(
                             rf"\b{re.escape(primary_ent)}\b(?:\s+[^.,;]{{0,40}})?\s+(?:dies|died|is dead|passed away|passes away)\b",
-                            combined_lower,
-                        )
-                        and not re.search(
-                            rf"\b{re.escape(primary_ent)}(?:'s)?\s+(?:wife|husband|mother|father|son|daughter|brother|sister)(?:'s)?\s+(?:death|dies|died)\b",
                             combined_lower,
                         )
                     )
@@ -696,7 +768,7 @@ class NewsVerifier:
                 return {
                     "stance": "context_mismatch",
                     "context_score": 0.18,
-                    "context_reason": "Article discusses another person's death (e.g., relative/leader), condolence, or threat rather than the claim subject dying.",
+                    "context_reason": "Article discusses another person's death (e.g., mother/wife/leader), condolence, or threat rather than the claim subject dying.",
                 }
 
         # 5. For breaking death claims with no historical year, check recent active living reports
@@ -767,7 +839,7 @@ class NewsVerifier:
                 "context_reason": "Article shares the entity name but does not match the claimed event/action.",
             }
 
-        if is_stale_for_breaking and wiki_supports_death is False:
+        if is_stale_for_breaking and wiki_supports_death is not True:
             return {
                 "stance": "context_mismatch",
                 "context_score": 0.25,
@@ -792,6 +864,7 @@ class NewsVerifier:
 
         extract = wiki_summary.get("extract", "")
         extract_lower = extract.lower()
+        desc_lower = (wiki_summary.get("description") or "").lower()
         title_lower = wiki_summary.get("title", "").lower()
         primary_ent = profile["entities"][0] if profile["entities"] else ""
 
@@ -801,11 +874,30 @@ class NewsVerifier:
             if not stripped_title or (stripped_title not in title_lower and stripped_title not in extract_lower):
                 return None
 
-        # Check explicit death date or "died" in Wikipedia lead summary.
+        # Present-tense biographical lead ("X is a Pakistani politician...") with no death record.
+        last_word = wiki_summary["title"].split()[-1].lower()
+        is_present_living = bool(
+            re.search(rf"\b{re.escape(last_word)}\b[^.]*\bis\s+(?:a|an|the)\b", extract_lower)
+            or re.search(r"\bborn\s+\d{1,2}\s+\w+\s+\d{4}\)\s+is\s+(?:a|an|the)\b", extract_lower)
+        )
+
+        # Past-tense biographical lead ("X was a Pakistani politician...") paired with lifespan dates or death mention.
+        first_sentence = extract_lower.split(".")[0]
+        is_past_tense_bio = bool(
+            not is_present_living
+            and re.search(r"\bwas\s+(?:a|an|the)\b", first_sentence)
+        )
+        has_desc_lifespan = bool(
+            is_past_tense_bio
+            and re.search(r"\(\s*\d{4}\s*[–-]\s*\d{4}\s*\)", desc_lower)
+        )
+
+        # Check explicit death date, lifespan, or "died" in Wikipedia lead summary.
         has_death_record = bool(
             re.search(r"\b(?:died|death|assassinated|executed|was\s+a\s+[^.]{0,60}\buntil\s+(?:her|his)\s+death)\b", extract_lower)
             or re.search(r"\(\s*\d{1,2}\s+\w+\s+\d{4}\s*[–-]\s*\d{1,2}\s+\w+\s+\d{4}\s*\)", extract)
             or re.search(r"\(\s*\d{4}\s*[–-]\s*\d{4}\s*\)", extract)
+            or has_desc_lifespan
         )
         if has_death_record:
             stance = "refutes" if profile.get("claim_is_alive") else "supports"
@@ -821,11 +913,6 @@ class NewsVerifier:
                 },
             }
 
-        # Present-tense biographical lead ("X is a Pakistani politician...") with no death record.
-        is_present_living = bool(
-            re.search(rf"\b{re.escape(wiki_summary['title'].split()[-1].lower())}\b[^.]*\bis\s+(?:a|an|the)\b", extract_lower)
-            or re.search(r"\bborn\s+\d{1,2}\s+\w+\s+\d{4}\)\s+is\s+(?:a|an|the)\b", extract_lower)
-        )
         if is_present_living:
             stance = "supports" if profile.get("claim_is_alive") else "refutes"
             return {
@@ -888,13 +975,13 @@ class NewsVerifier:
 
         from google.genai import types
 
-        for attempt in range(2):
+        for attempt in range(3):
             try:
                 resp = self._gemini_client.models.generate_content(
                     model=self.gemini_model,
                     contents=prompt,
                     config=types.GenerateContentConfig(
-                        temperature=0.1,
+                        temperature=0.0,
                         max_output_tokens=750,
                         response_mime_type="application/json",
                     ),
@@ -907,8 +994,8 @@ class NewsVerifier:
                     return None
                 return parsed
             except Exception as exc:
-                if attempt == 0 and ("503" in str(exc) or "429" in str(exc) or "UNAVAILABLE" in str(exc)):
-                    time.sleep(0.8)
+                if attempt < 2 and ("503" in str(exc) or "429" in str(exc) or "UNAVAILABLE" in str(exc)):
+                    time.sleep(0.5 * (attempt + 1))
                     continue
                 logger.debug("Gemini context verification skipped/fallback: %s", exc)
                 return None
@@ -916,6 +1003,13 @@ class NewsVerifier:
 
     def verify(self, text: str, title: str = "") -> Dict[str, Any]:
         """Search live news & reference sources, match context strictly, and score corroboration vs refutation."""
+        cache_key = f"{_RE_WS.sub(' ', (title or '').strip().lower())}||{_RE_WS.sub(' ', (text or '').strip().lower())}"
+        if self.enable_cache:
+            with self._cache_lock:
+                cached = self._cache.get(cache_key)
+                if cached and (time.monotonic() - cached[0]) < self.cache_ttl_seconds:
+                    return json.loads(json.dumps(cached[1]))
+
         try:
             current_year = datetime.now(timezone.utc).year
             profile = self._extract_claim_profile(text=text, title=title)
@@ -965,9 +1059,27 @@ class NewsVerifier:
                         llm_stance = llm_item["stance"]
                         llm_score = float(llm_item.get("score", det["context_score"]))
                         llm_reason = str(llm_item.get("reason") or det["context_reason"])
-                        # Keep deterministic safety: if deterministic spotted a relational mismatch or explicit refutation,
-                        # do not allow LLM to upgrade a mismatch to "supports".
-                        if det["stance"] in {"context_mismatch", "refutes"} and llm_stance == "supports":
+                        # Keep deterministic safety: never allow LLM to promote a relational/stale mismatch,
+                        # explicit refutation, or non-death hit (for death claims) into "supports".
+                        art_year = _parse_article_year(art.get("date", ""))
+                        is_stale = bool(
+                            art_year is not None
+                            and not profile["claim_years"]
+                            and (current_year - art_year) >= 3
+                            and profile["claim_is_death"]
+                            and wiki_supports_death is not True
+                        )
+                        art_tokens = set(
+                            re.findall(
+                                r"[a-z0-9'-]+",
+                                f"{art.get('title', '')} {art.get('snippet', '')}".lower(),
+                            )
+                        )
+                        missing_death_term = bool(profile["claim_is_death"] and not (DEATH_TERMS & art_tokens))
+                        if (
+                            (det["stance"] in {"context_mismatch", "refutes"} and llm_stance == "supports")
+                            or (llm_stance == "supports" and (is_stale or missing_death_term))
+                        ):
                             refined.append((art, det))
                         else:
                             refined.append(
@@ -1159,7 +1271,7 @@ class NewsVerifier:
                 context_match_score = 0.0
                 reasoning = llm_summary or f"No matching reports found for query: '{query}'."
 
-            return {
+            result = {
                 "claim_checked": query,
                 "context_status": context_status,
                 "context_match_score": context_match_score,
@@ -1172,6 +1284,12 @@ class NewsVerifier:
                 "mismatched_sources": mismatched_sources[:5],
                 "other_sources": other_supporting[:3],
             }
+            if self.enable_cache and context_status != "UNAVAILABLE":
+                with self._cache_lock:
+                    if len(self._cache) >= 256:
+                        self._cache.clear()
+                    self._cache[cache_key] = (time.monotonic(), json.loads(json.dumps(result)))
+            return result
         except Exception as exc:
             return {
                 "claim_checked": "",

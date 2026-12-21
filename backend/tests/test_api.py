@@ -498,6 +498,102 @@ def test_core_action_and_living_status_matching():
     assert alive_out["online_real_probability"] >= 0.75
 
 
+def test_lowercase_and_mother_death_traps_and_cache_determinism():
+    """
+    Ensure lowercase claims like 'nawaz sharif is dead' still extract the subject,
+    reject mother/wife/other-person death articles (including 2018/2008 stale hits),
+    and return deterministic results on repeated calls.
+    """
+    from verifier import NewsVerifier
+
+    verifier = NewsVerifier(enable_llm_context=False, enable_cache=True)
+    calls = {"n": 0}
+    traps = [
+        {
+            "source": "The New York Times",
+            "source_url": "https://www.nytimes.com",
+            "title": "Kulsoom Nawaz, Wife of Jailed Former Pakistan Leader, Is Dead (Published 2018)",
+            "snippet": "",
+            "url": "https://www.nytimes.com/2018",
+            "date": "Tue, 11 Sep 2018 07:00:00 GMT",
+            "query_kind": "claim",
+            "is_trusted": True,
+        },
+        {
+            "source": "Dawn",
+            "source_url": "https://www.dawn.com",
+            "title": "Ex-PM Nawaz Sharif's mother Begum Shamim Akhtar passes away in London",
+            "snippet": "Mother of Nawaz Sharif dies at 89.",
+            "url": "https://www.dawn.com/news/2020",
+            "date": "Sun, 22 Nov 2020 07:00:00 GMT",
+            "query_kind": "claim",
+            "is_trusted": True,
+        },
+        {
+            "source": "NBC News",
+            "source_url": "https://www.nbcnews.com",
+            "title": "After Bhutto's death, Sharif steps forward",
+            "snippet": "",
+            "url": "https://www.nbcnews.com/2008",
+            "date": "Fri, 04 Jan 2008 08:00:00 GMT",
+            "query_kind": "claim",
+            "is_trusted": True,
+        },
+    ]
+
+    def fake_gather(profile, primary_query):
+        calls["n"] += 1
+        assert profile["entities"] == ["nawaz sharif"]
+        return traps, None  # Simulate Wikipedia timeout/429 too
+
+    verifier._gather_multi_angle_evidence = fake_gather
+
+    out1 = verifier.verify("nawaz sharif is dead")
+    assert out1["trusted_evidence"] == []
+    assert out1["context_status"] == "CONTEXT_MISMATCH"
+    assert out1["online_real_probability"] < 0.25
+
+    # Repeat call must return identical cached result without flapping
+    out2 = verifier.verify("Nawaz Sharif is dead.")
+    assert out2["trusted_evidence"] == []
+    assert out2["context_status"] == out1["context_status"]
+    assert out2["online_real_probability"] == out1["online_real_probability"]
+
+    out3 = verifier.verify("nawaz sharif is dead")
+    assert out3 == out1
+    assert calls["n"] == 2  # Cache hit on exact repeat ('nawaz sharif is dead')
+
+
+def test_wikipedia_description_lifespan_confirms_historical_death_without_llm():
+    """Ensure past-tense bio + description lifespan (e.g. Kulsoom Nawaz 1948-2018) confirms death even without LLM."""
+    from verifier import NewsVerifier
+
+    verifier = NewsVerifier(enable_llm_context=False, enable_cache=False)
+    kulsoom_articles = [
+        {
+            "source": "BBC",
+            "source_url": "https://www.bbc.com",
+            "title": "Kulsoom Nawaz: Ex-Pakistan PM's wife dies in London",
+            "snippet": "",
+            "url": "https://www.bbc.com/news/1",
+            "date": "Tue, 11 Sep 2018 07:00:00 GMT",
+            "query_kind": "claim",
+            "is_trusted": True,
+        }
+    ]
+    wiki_kulsoom = {
+        "title": "Kulsoom Nawaz",
+        "description": "Pakistani politician (1948–2018)",
+        "extract": "Kulsoom Nawaz Sharif was a Pakistani politician and the wife of three-time Prime Minister Nawaz Sharif.",
+        "url": "https://en.wikipedia.org/wiki/Kulsoom_Nawaz",
+    }
+    verifier._gather_multi_angle_evidence = lambda profile, primary_query: (kulsoom_articles, wiki_kulsoom)
+    out = verifier.verify("Kulsoom Nawaz died")
+    assert out["context_status"] == "SUPPORTED"
+    assert len(out["trusted_evidence"]) >= 2
+    assert out["online_real_probability"] >= 0.85
+
+
 def test_analyst_chat_requires_auth_and_replies():
     with build_test_client()[0] as client:
         fake_db = FakeDatabase()
