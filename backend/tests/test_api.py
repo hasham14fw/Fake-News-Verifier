@@ -293,3 +293,98 @@ def test_auth_protected_routes_and_crud():
         del_res = client.delete(f"/predictions/{pred_id}", headers=headers)
         assert del_res.status_code == 200
         assert client.get("/predictions", headers=headers).json()["total"] == 0
+
+
+def test_trusted_source_50_50_confidence_blend():
+    with build_test_client()[0] as client:
+        fake_db = FakeDatabase()
+        api_main.app.state.db = fake_db
+
+        class LowModelProbStub:
+            loaded = True
+            models = {"LR": object(), "DT": object(), "GBC": object(), "RFC": object()}
+
+            def load(self):
+                return True
+
+            def predict_claim(self, text: str, title: str = ""):
+                return {
+                    "prediction": "Fake News",
+                    "predicted_class": 0,
+                    "confidence": 0.60,
+                    "model_real_probability": 0.40,
+                    "model_results": {k: "Fake News" for k in self.models},
+                    "model_confidences": {k: 0.60 for k in self.models},
+                }
+
+        class TrustedVerifierStub:
+            def verify(self, text: str):
+                return {
+                    "claim_checked": "BBC UK announcement",
+                    "truth_classification": "LIKELY TRUE (Found in 1 authentic source)",
+                    "confidence_score": 0.85,
+                    "reasoning": "Corroborated by 1 authentic report(s): BBC.",
+                    "trusted_evidence": [{"source": "BBC", "title": "Official report", "url": "https://www.bbc.com/news/1", "date": "Today"}],
+                    "other_sources": [],
+                }
+
+        api_main.app.state.model_registry = LowModelProbStub()
+        api_main.app.state.online_verifier = TrustedVerifierStub()
+
+        uname = f"blend_{uuid.uuid4().hex[:6]}"
+        client.post("/register", json={"username": uname, "email": f"{uname}@example.com", "password": "StrongPass123"})
+        token = client.post("/token", data={"username": uname, "password": "StrongPass123"}).json()["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        res = client.post(
+            "/predict",
+            headers=headers,
+            json={
+                "title": "UK Policy Update",
+                "text": "The UK government published updated safety guidance on its official portal today.",
+                "subject": "Politics",
+                "run_online_check": True,
+            },
+        )
+        assert res.status_code == 201
+        body = res.json()
+        # 50% from trusted source + 50% * 0.40 from models = 0.70 True
+        assert body["prediction"] == "Not A Fake News"
+        assert body["confidence"] == 0.70
+
+
+def test_analyst_chat_requires_auth_and_replies():
+    with build_test_client()[0] as client:
+        fake_db = FakeDatabase()
+        api_main.app.state.db = fake_db
+
+        class AnalystStub:
+            model_name = "gemini-3.5-flash-lite"
+
+            def reply(self, **kwargs):
+                return f"Verified '{kwargs['claim_title']}' with {kwargs['verdict']}."
+
+        api_main.app.state.analyst_bot = AnalystStub()
+
+        chat_payload = {
+            "claim_title": "UK Policy Update",
+            "claim_text": "The UK government published updated safety guidance on its official portal today.",
+            "verdict": "Not A Fake News",
+            "confidence": 0.85,
+            "model_results": {"LR": "Not A Fake News"},
+            "online_verification": {"trusted_evidence": [{"source": "BBC", "title": "Report", "url": "https://bbc.com"}]},
+            "message": "Why was this marked true?",
+            "history": [],
+        }
+
+        assert client.post("/analyst/chat", json=chat_payload).status_code == 401
+
+        uname = f"chat_{uuid.uuid4().hex[:6]}"
+        client.post("/register", json={"username": uname, "email": f"{uname}@example.com", "password": "StrongPass123"})
+        token = client.post("/token", data={"username": uname, "password": "StrongPass123"}).json()["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        res = client.post("/analyst/chat", headers=headers, json=chat_payload)
+        assert res.status_code == 200
+        assert res.json()["model"] == "gemini-3.5-flash-lite"
+        assert "Not A Fake News" in res.json()["reply"]

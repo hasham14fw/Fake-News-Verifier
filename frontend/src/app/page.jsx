@@ -31,17 +31,7 @@ export default function HomePage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "2.5rem" }}>
-      <section
-        className="glass"
-        style={{
-          padding: "3.5rem 2rem",
-          textAlign: "center",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: "1.25rem",
-        }}
-      >
+      <section className="glass hero-card">
         <ShieldCheck size={64} className="icon-glow" />
         <h1 style={{ fontSize: "clamp(2.2rem, 5vw, 3.6rem)", lineHeight: 1.12, maxWidth: "780px" }}>
           Verify News Claims Before You <span className="text-gradient">Share</span>

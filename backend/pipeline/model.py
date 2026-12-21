@@ -134,6 +134,7 @@ class ModelRegistry:
             "prediction": consensus_label,
             "predicted_class": consensus_class,
             "confidence": round(consensus_confidence, 4),
+            "model_real_probability": round(avg_real_prob, 4),
             "model_results": model_results,
             "model_confidences": model_probabilities,
         }

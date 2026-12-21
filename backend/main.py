@@ -28,11 +28,14 @@ from auth import (
     require_admin,
     verify_password,
 )
+from analyst import NewsAnalystBot
 from config import ARTIFACTS_DIR, get_settings
 from database import connect_to_mongo, get_db, seed_metrics_if_empty
 from pipeline.model import ModelRegistry
 from pipeline.run_pipeline import run_full_pipeline
 from schemas import (
+    AnalystChatRequest,
+    AnalystChatResponse,
     PredictionListResponse,
     PredictionUpdateRequest,
     PredictRequest,
@@ -88,6 +91,7 @@ async def lifespan(app: FastAPI):
     registry.load()
     app.state.model_registry = registry
     app.state.online_verifier = NewsVerifier()
+    app.state.analyst_bot = NewsAnalystBot()
 
     # 3. Ensure MongoDB has an initial model_metrics record if training ran offline
     await seed_metrics_if_empty(db)
@@ -317,6 +321,23 @@ async def predict_news(
         verifier: NewsVerifier = request.app.state.online_verifier
         online_result = verifier.verify(payload.text)
 
+    # Blend verdict confidence: when corroborated by trusted sources, grant 50% True-news
+    # confidence from the trusted list and weight the remaining 50% by the ML models.
+    final_prediction = ml_output["prediction"]
+    final_confidence = ml_output["confidence"]
+    model_real_prob = ml_output.get("model_real_probability")
+    if model_real_prob is None:
+        model_real_prob = (
+            ml_output["confidence"]
+            if ml_output["prediction"] == "Not A Fake News"
+            else (1.0 - ml_output["confidence"])
+        )
+
+    if online_result and len(online_result.get("trusted_evidence") or []) > 0:
+        blended_real_prob = 0.50 + (0.50 * model_real_prob)
+        final_prediction = "Not A Fake News"
+        final_confidence = round(blended_real_prob, 4)
+
     now = datetime.now(timezone.utc)
     record = {
         "user_id": current_user["id"],
@@ -324,8 +345,8 @@ async def predict_news(
         "title": payload.title.strip() or "Untitled Claim",
         "text": payload.text,
         "subject": payload.subject.strip() or "General",
-        "prediction": ml_output["prediction"],
-        "confidence": ml_output["confidence"],
+        "prediction": final_prediction,
+        "confidence": final_confidence,
         "model_results": ml_output["model_results"],
         "model_confidences": ml_output["model_confidences"],
         "online_verification": online_result,
@@ -351,6 +372,33 @@ async def predict_news(
         notes=None,
         created_at=now,
     )
+
+
+@app.post("/analyst/chat", response_model=AnalystChatResponse, tags=["AI"])
+async def consult_ai_analyst(
+    payload: AnalystChatRequest,
+    request: Request,
+    _: Dict[str, Any] = Depends(get_current_user),
+):
+    """Consult the Gemini AI Analyst chatbot about a verified news claim and its evidence."""
+    bot: NewsAnalystBot = getattr(request.app.state, "analyst_bot", None) or NewsAnalystBot()
+    try:
+        reply = bot.reply(
+            claim_title=payload.claim_title,
+            claim_text=payload.claim_text,
+            verdict=payload.verdict,
+            confidence=payload.confidence,
+            model_results=payload.model_results,
+            online_verification=payload.online_verification,
+            message=payload.message.strip(),
+            history=[m.model_dump() for m in payload.history],
+        )
+        return AnalystChatResponse(reply=reply, model=bot.model_name)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        )
 
 
 @app.get("/metrics", tags=["AI"])

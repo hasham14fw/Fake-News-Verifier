@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Edit3, ExternalLink, Search, ShieldCheck, Trash2 } from "lucide-react";
+import AnalystChat from "../../components/AnalystChat";
 import Card from "../../components/Card";
 import FormInput from "../../components/FormInput";
 import Loader from "../../components/Loader";
@@ -303,25 +304,26 @@ export default function DashboardPage() {
           </Card>
         </div>
 
+        {/* AI Analyst Chatbot (available after verifying news) */}
+        {latestResult && <AnalystChat verificationResult={latestResult} />}
+
         {/* Bottom: Saved Prediction History CRUD */}
         <Card
           title="Verification History (MongoDB CRUD)"
           subtitle="Search, annotate with feedback/notes, or delete your stored verification records."
           action={
-            <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap" }}>
+            <div className="filter-controls">
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search claims..."
                 className="form-input"
-                style={{ width: "200px", padding: "0.45rem 0.75rem" }}
               />
               <select
                 value={verdictFilter}
                 onChange={(e) => setVerdictFilter(e.target.value)}
                 className="form-select"
-                style={{ width: "170px", padding: "0.45rem 0.75rem" }}
               >
                 <option value="">All Verdicts</option>
                 <option value="Fake News">Fake News</option>

@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     # Allowed frontend origin(s) for CORS
     frontend_url: str = "http://localhost:3000"
 
+    # Gemini AI Analyst Chatbot settings
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite"
+
     model_config = SettingsConfigDict(
         env_file=str(BACKEND_DIR / ".env"),
         env_file_encoding="utf-8",

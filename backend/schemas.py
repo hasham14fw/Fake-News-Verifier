@@ -105,3 +105,30 @@ class RoleUpdateRequest(BaseModel):
     """Admin payload for promoting or demoting a user account."""
 
     role: Literal["user", "admin"]
+
+
+class ChatMessage(BaseModel):
+    """Single message turn in the AI Analyst conversation."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
+class AnalystChatRequest(BaseModel):
+    """Payload sent to POST /analyst/chat after a user verifies a news claim."""
+
+    claim_title: str = Field(default="Untitled Claim", max_length=300)
+    claim_text: str = Field(..., min_length=5, max_length=25000)
+    verdict: str = Field(..., min_length=2, max_length=100)
+    confidence: float = Field(..., ge=0.0, le=1.0)
+    model_results: Dict[str, str] = Field(default_factory=dict)
+    online_verification: Optional[Dict[str, Any]] = None
+    message: str = Field(..., min_length=1, max_length=2000)
+    history: List[ChatMessage] = Field(default_factory=list)
+
+
+class AnalystChatResponse(BaseModel):
+    """AI Analyst response returned to the frontend chatbot."""
+
+    reply: str
+    model: str

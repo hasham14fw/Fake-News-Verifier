@@ -434,3 +434,100 @@ button:disabled {
   color: var(--text-muted);
   font-size: 0.9rem;
 }
+
+.hero-card {
+  padding: 3.5rem 2rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.25rem;
+}
+
+.filter-controls {
+  display: flex;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  width: 100%;
+  max-width: 400px;
+}
+
+.filter-controls .form-input,
+.filter-controls .form-select {
+  flex: 1 1 150px;
+  min-width: 0;
+  padding: 0.5rem 0.75rem;
+}
+
+.chat-form {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+}
+
+.chat-form .form-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-form button {
+  flex-shrink: 0;
+}
+
+/* Mobile-specific refinements (phones <= 640px) */
+@media (max-width: 640px) {
+  .main-content {
+    padding: 1.25rem 0.85rem;
+  }
+
+  .card {
+    padding: 1.1rem;
+  }
+
+  .hero-card {
+    padding: 2rem 1.1rem;
+    gap: 1rem;
+  }
+
+  .navbar {
+    padding: 0.75rem 4%;
+  }
+
+  .logo-link {
+    font-size: 1.15rem;
+  }
+
+  .mobile-drawer .nav-item {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
+
+  .btn-primary,
+  .btn-secondary,
+  .btn-danger {
+    padding: 0.7rem 1.15rem;
+    font-size: 0.9rem;
+  }
+
+  .cm-grid {
+    grid-template-columns: 78px 1fr 1fr;
+    gap: 0.4rem;
+    font-size: 0.82rem;
+  }
+
+  .cm-cell {
+    padding: 0.7rem 0.35rem;
+  }
+
+  .data-table th,
+  .data-table td {
+    padding: 0.65rem 0.5rem;
+    font-size: 0.84rem;
+  }
+
+  .chat-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
