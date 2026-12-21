@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 import { useAuth } from "./useAuth";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
 
 /**
  * Custom hook wrapping fetch with Bearer JWT injection, standardized error parsing,

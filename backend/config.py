@@ -44,8 +44,8 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins(self) -> List[str]:
-        # Allow comma-separated origins in FRONTEND_URL if multiple dev ports are needed.
-        return [origin.strip() for origin in self.frontend_url.split(",") if origin.strip()]
+        # Allow comma-separated origins in FRONTEND_URL and strip trailing slashes to match browser Origin headers.
+        return [origin.strip().rstrip("/") for origin in self.frontend_url.split(",") if origin.strip()]
 
 
 @lru_cache
