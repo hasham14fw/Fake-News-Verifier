@@ -91,8 +91,15 @@ class PredictionUpdateRequest(BaseModel):
     """Mutable fields on a saved prediction log (used by PUT /predictions/{id})."""
 
     title: Optional[str] = Field(default=None, max_length=300)
-    user_feedback: Optional[Literal["Fake News", "Not A Fake News"]] = None
+    user_feedback: Optional[Literal["Fake News", "True News", "Not A Fake News"]] = None
     notes: Optional[str] = Field(default=None, max_length=1000)
+
+    @field_validator("user_feedback")
+    @classmethod
+    def normalize_feedback_label(cls, value: Optional[str]) -> Optional[str]:
+        if value == "Not A Fake News":
+            return "True News"
+        return value
 
 
 class PredictionListResponse(BaseModel):

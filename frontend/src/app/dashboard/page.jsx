@@ -401,7 +401,7 @@ export default function DashboardPage() {
               >
                 <option value="">All Verdicts</option>
                 <option value="Fake News">Fake News</option>
-                <option value="Not A Fake News">Not A Fake News</option>
+                <option value="True News">True News</option>
               </select>
             </div>
           }
@@ -491,7 +491,7 @@ export default function DashboardPage() {
                             onChange={(e) => setEditFeedback(e.target.value)}
                           >
                             <option value="">None</option>
-                            <option value="Not A Fake News">Not A Fake News</option>
+                            <option value="True News">True News</option>
                             <option value="Fake News">Fake News</option>
                           </select>
                         </div>

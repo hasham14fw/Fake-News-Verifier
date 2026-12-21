@@ -160,10 +160,10 @@ class StubModelRegistry:
 
     def predict_claim(self, text: str, title: str = ""):
         return {
-            "prediction": "Not A Fake News",
+            "prediction": "True News",
             "predicted_class": 1,
             "confidence": 0.91,
-            "model_results": {k: "Not A Fake News" for k in self.models},
+            "model_results": {k: "True News" for k in self.models},
             "model_confidences": {k: 0.91 for k in self.models},
         }
 
@@ -281,10 +281,10 @@ def test_auth_protected_routes_and_crud():
         put_res = client.put(
             f"/predictions/{pred_id}",
             headers=headers,
-            json={"user_feedback": "Not A Fake News", "notes": "Verified against official press release"},
+            json={"user_feedback": "True News", "notes": "Verified against official press release"},
         )
         assert put_res.status_code == 200
-        assert put_res.json()["user_feedback"] == "Not A Fake News"
+        assert put_res.json()["user_feedback"] == "True News"
 
         metrics_res = client.get("/metrics", headers=headers)
         assert metrics_res.status_code == 200
@@ -364,7 +364,7 @@ def test_trusted_source_context_weighted_blend():
         assert res.status_code == 201
         body = res.json()
         # 68% from 1 context-matched trusted source (0.85) + 32% * 0.40 from models = 0.706 True
-        assert body["prediction"] == "Not A Fake News"
+        assert body["prediction"] == "True News"
         assert body["confidence"] == 0.706
         assert body["scoring_breakdown"]["context_status"] == "SUPPORTED"
 
@@ -415,7 +415,7 @@ def test_context_mismatch_rejects_false_corroboration():
 
     fused = api_main._compute_contextual_verdict(
         ml_output={
-            "prediction": "Not A Fake News",
+            "prediction": "True News",
             "confidence": 0.54,
             "model_real_probability": 0.54,
             "raw_model_real_probability": 0.70,
@@ -610,9 +610,9 @@ def test_analyst_chat_requires_auth_and_replies():
         chat_payload = {
             "claim_title": "UK Policy Update",
             "claim_text": "The UK government published updated safety guidance on its official portal today.",
-            "verdict": "Not A Fake News",
+            "verdict": "True News",
             "confidence": 0.85,
-            "model_results": {"LR": "Not A Fake News"},
+            "model_results": {"LR": "True News"},
             "online_verification": {"trusted_evidence": [{"source": "BBC", "title": "Report", "url": "https://bbc.com"}]},
             "message": "Why was this marked true?",
             "history": [],
@@ -628,4 +628,4 @@ def test_analyst_chat_requires_auth_and_replies():
         res = client.post("/analyst/chat", headers=headers, json=chat_payload)
         assert res.status_code == 200
         assert res.json()["model"] == "gemini-3.5-flash-lite"
-        assert "Not A Fake News" in res.json()["reply"]
+        assert "True News" in res.json()["reply"]

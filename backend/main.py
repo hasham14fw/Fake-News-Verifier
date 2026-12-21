@@ -55,8 +55,15 @@ logging.basicConfig(
 logger = logging.getLogger("smartverifier.api")
 
 
+def _normalize_verdict_label(label: Optional[str]) -> Optional[str]:
+    """Map legacy 'Not A Fake News' labels to 'True News' for consistent display."""
+    return "True News" if label == "Not A Fake News" else label
+
+
 def _serialize_prediction(doc: Dict[str, Any]) -> Dict[str, Any]:
     """Convert a MongoDB prediction document into a JSON-safe dictionary."""
+    raw_models = doc.get("model_results", {}) or {}
+    normalized_models = {k: _normalize_verdict_label(v) for k, v in raw_models.items()}
     return {
         "id": str(doc["_id"]),
         "user_id": doc.get("user_id"),
@@ -64,13 +71,13 @@ def _serialize_prediction(doc: Dict[str, Any]) -> Dict[str, Any]:
         "title": doc.get("title", ""),
         "text": doc.get("text", ""),
         "subject": doc.get("subject", "General"),
-        "prediction": doc.get("prediction"),
+        "prediction": _normalize_verdict_label(doc.get("prediction")),
         "confidence": doc.get("confidence", 0.0),
-        "model_results": doc.get("model_results", {}),
+        "model_results": normalized_models,
         "model_confidences": doc.get("model_confidences", {}),
         "online_verification": doc.get("online_verification"),
         "scoring_breakdown": doc.get("scoring_breakdown"),
-        "user_feedback": doc.get("user_feedback"),
+        "user_feedback": _normalize_verdict_label(doc.get("user_feedback")),
         "notes": doc.get("notes"),
         "created_at": doc.get("created_at"),
         "updated_at": doc.get("updated_at"),
@@ -310,7 +317,7 @@ def _compute_contextual_verdict(
     if model_real_prob is None:
         model_real_prob = (
             ml_output["confidence"]
-            if ml_output["prediction"] == "Not A Fake News"
+            if ml_output["prediction"] in {"True News", "Not A Fake News"}
             else (1.0 - ml_output["confidence"])
         )
     model_real_prob = float(model_real_prob)
@@ -318,8 +325,8 @@ def _compute_contextual_verdict(
     ml_reliability = float(ml_output.get("ml_reliability", 1.0))
 
     if online_result is None or online_result.get("context_status") == "UNAVAILABLE":
-        final_prediction = "Not A Fake News" if model_real_prob >= 0.5 else "Fake News"
-        final_confidence = model_real_prob if final_prediction == "Not A Fake News" else (1.0 - model_real_prob)
+        final_prediction = "True News" if model_real_prob >= 0.5 else "Fake News"
+        final_confidence = model_real_prob if final_prediction == "True News" else (1.0 - model_real_prob)
         return {
             "prediction": final_prediction,
             "confidence": round(final_confidence, 4),
@@ -383,8 +390,8 @@ def _compute_contextual_verdict(
     online_weight = round(max(0.0, min(1.0, online_weight)), 4)
     ml_weight = round(1.0 - online_weight, 4)
     final_real_prob = (online_weight * online_real_prob) + (ml_weight * model_real_prob)
-    final_prediction = "Not A Fake News" if final_real_prob >= 0.5 else "Fake News"
-    final_confidence = final_real_prob if final_prediction == "Not A Fake News" else (1.0 - final_real_prob)
+    final_prediction = "True News" if final_real_prob >= 0.5 else "Fake News"
+    final_confidence = final_real_prob if final_prediction == "True News" else (1.0 - final_real_prob)
 
     return {
         "prediction": final_prediction,
@@ -523,7 +530,7 @@ async def get_model_metrics(
 @app.get("/predictions", response_model=PredictionListResponse, tags=["Predictions CRUD"])
 async def list_user_predictions(
     search: Optional[str] = Query(default=None, description="Filter by text or title substring"),
-    verdict: Optional[str] = Query(default=None, description="Filter by 'Fake News' or 'Not A Fake News'"),
+    verdict: Optional[str] = Query(default=None, description="Filter by 'Fake News' or 'True News'"),
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
     current_user: Dict[str, Any] = Depends(get_current_user),
@@ -532,7 +539,10 @@ async def list_user_predictions(
     """List the logged-in user's verification history with optional search and verdict filters."""
     query: Dict[str, Any] = {"user_id": current_user["id"]}
     if verdict:
-        query["prediction"] = verdict
+        if verdict in {"True News", "Not A Fake News"}:
+            query["prediction"] = {"$in": ["True News", "Not A Fake News"]}
+        else:
+            query["prediction"] = verdict
     if search:
         query["$or"] = [
             {"title": {"$regex": search, "$options": "i"}},

@@ -113,7 +113,7 @@ class ModelRegistry:
 
     @staticmethod
     def _label_text(class_id: int) -> str:
-        return "Not A Fake News" if class_id == 1 else "Fake News"
+        return "True News" if class_id == 1 else "Fake News"
 
     def predict_claim(self, text: str, title: str = "") -> Dict[str, Any]:
         """
