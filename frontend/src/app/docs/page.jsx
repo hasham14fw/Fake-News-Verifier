@@ -20,12 +20,12 @@ export default function DocsPage() {
     {
       stage: "3. Feature Engineering (pipeline/features.py)",
       detail:
-        "Combines 4 scikit-learn transformations inside ColumnTransformer: TfidfVectorizer (1-2 n-grams), StandardScaler (stylistic ratios), MinMaxScaler (punctuation/sentence counts), and OneHotEncoder (length & tone buckets). Fitted strictly on the 80% training split and saved via joblib.",
+        "Strips dataset wire-service leakage tags and combines 4 scikit-learn transformations inside ColumnTransformer: TfidfVectorizer (1-2 n-grams), StandardScaler (length-invariant stylistic ratios), MinMaxScaler (punctuation/digit density rates), and OneHotEncoder (tone & attribution buckets). Fitted strictly on the 80% training split and saved via joblib.",
     },
     {
-      stage: "4. AI Modeling (pipeline/model.py)",
+      stage: "4. AI Modeling & Context Fusion (pipeline/model.py, verifier.py)",
       detail:
-        "Trains Logistic Regression, Decision Tree, Gradient Boosting, and Random Forest classifiers. Artifacts load once during FastAPI lifespan startup into app.state for low-latency inference.",
+        "Trains Logistic Regression, Decision Tree, Gradient Boosting, and Random Forest classifiers with calibrated probability weights and short-claim uncertainty damping, fused dynamically with strict entity-relation context matching and stance verification.",
     },
     {
       stage: "5. Evaluation (pipeline/evaluate.py)",

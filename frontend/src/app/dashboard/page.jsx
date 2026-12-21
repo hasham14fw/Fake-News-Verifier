@@ -258,6 +258,36 @@ export default function DashboardPage() {
                   })}
                 </div>
 
+                {latestResult.scoring_breakdown && (
+                  <div
+                    style={{
+                      padding: "0.75rem 0.9rem",
+                      borderRadius: "10px",
+                      background: "rgba(255,255,255,0.03)",
+                      border: "1px solid var(--surface-border)",
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: "0.75rem",
+                      justifyContent: "space-between",
+                      fontSize: "0.82rem",
+                    }}
+                  >
+                    <span>
+                      <strong>Context Status:</strong>{" "}
+                      {latestResult.scoring_breakdown.context_status}
+                    </span>
+                    <span>
+                      <strong>Context Match:</strong>{" "}
+                      {(Number(latestResult.scoring_breakdown.context_match_score || 0) * 100).toFixed(0)}%
+                    </span>
+                    <span>
+                      <strong>Weights:</strong> ML{" "}
+                      {(Number(latestResult.scoring_breakdown.ml_weight || 0) * 100).toFixed(0)}% / Online{" "}
+                      {(Number(latestResult.scoring_breakdown.online_weight || 0) * 100).toFixed(0)}%
+                    </span>
+                  </div>
+                )}
+
                 {latestResult.online_verification && (
                   <div
                     style={{
@@ -278,6 +308,9 @@ export default function DashboardPage() {
                     </p>
                     {latestResult.online_verification.trusted_evidence?.length > 0 && (
                       <div style={{ marginTop: "0.6rem", display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+                        <div style={{ fontSize: "0.8rem", fontWeight: 600, color: "#6ee7b7" }}>
+                          Supporting Trusted Evidence
+                        </div>
                         {latestResult.online_verification.trusted_evidence.map((ev, idx) => (
                           <a
                             key={`${ev.url}-${idx}`}
@@ -294,6 +327,47 @@ export default function DashboardPage() {
                           >
                             <ExternalLink size={13} /> {ev.source}: {ev.title}
                           </a>
+                        ))}
+                      </div>
+                    )}
+                    {latestResult.online_verification.refuting_evidence?.length > 0 && (
+                      <div style={{ marginTop: "0.65rem", display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+                        <div style={{ fontSize: "0.8rem", fontWeight: 600, color: "#fca5a5" }}>
+                          Refuting / Counter-Evidence
+                        </div>
+                        {latestResult.online_verification.refuting_evidence.map((ev, idx) => (
+                          <div key={`ref-${ev.url}-${idx}`} style={{ fontSize: "0.83rem" }}>
+                            <a
+                              href={ev.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              style={{
+                                color: "#fca5a5",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "0.35rem",
+                              }}
+                            >
+                              <ExternalLink size={13} /> {ev.source}: {ev.title}
+                            </a>
+                            {ev.context_reason && (
+                              <div className="text-muted" style={{ fontSize: "0.78rem" }}>
+                                {ev.context_reason}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {latestResult.online_verification.mismatched_sources?.length > 0 && (
+                      <div style={{ marginTop: "0.65rem", display: "flex", flexDirection: "column", gap: "0.25rem" }}>
+                        <div className="text-muted" style={{ fontSize: "0.78rem", fontWeight: 600 }}>
+                          Filtered Context Mismatches ({latestResult.online_verification.mismatched_sources.length} excluded)
+                        </div>
+                        {latestResult.online_verification.mismatched_sources.slice(0, 3).map((ev, idx) => (
+                          <div key={`mis-${ev.url}-${idx}`} className="text-muted" style={{ fontSize: "0.78rem" }}>
+                            • {ev.source}: {ev.title} — {ev.context_reason}
+                          </div>
                         ))}
                       </div>
                     )}

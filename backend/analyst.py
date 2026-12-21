@@ -42,9 +42,9 @@ class NewsAnalystBot:
             f"ML Model Breakdown: {models_summary}\n"
             f"Trusted-Source Web Verification: {evidence_summary[:3000]}\n\n"
             "Instructions:\n"
-            "- Explain clearly and objectively why the models and trusted web sources reached this result.\n"
-            "- Reference specific trusted sources (e.g., BBC, Reuters, AP, .gov) from the verification evidence when present.\n"
-            "- If no trusted sources matched, advise the user on concrete steps to cross-check the claim.\n"
+            "- Explain clearly and objectively why the models, context matcher, and trusted web sources reached this result.\n"
+            "- Reference specific supporting or refuting sources from the verification evidence, and note any rejected context mismatches (such as articles about a different person or historical event) when present.\n"
+            "- If no context-matched trusted sources corroborated the claim, advise the user on concrete steps to cross-check it.\n"
             "- Keep responses concise, well-structured, and strictly grounded in the provided evidence."
         )
 

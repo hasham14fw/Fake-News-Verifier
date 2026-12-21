@@ -81,6 +81,7 @@ class PredictResponse(BaseModel):
     model_results: Dict[str, str]
     model_confidences: Dict[str, float]
     online_verification: Optional[Dict[str, Any]] = None
+    scoring_breakdown: Optional[Dict[str, Any]] = None
     user_feedback: Optional[str] = None
     notes: Optional[str] = None
     created_at: datetime

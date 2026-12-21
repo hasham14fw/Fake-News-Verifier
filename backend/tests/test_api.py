@@ -295,7 +295,7 @@ def test_auth_protected_routes_and_crud():
         assert client.get("/predictions", headers=headers).json()["total"] == 0
 
 
-def test_trusted_source_50_50_confidence_blend():
+def test_trusted_source_context_weighted_blend():
     with build_test_client()[0] as client:
         fake_db = FakeDatabase()
         api_main.app.state.db = fake_db
@@ -313,18 +313,33 @@ def test_trusted_source_50_50_confidence_blend():
                     "predicted_class": 0,
                     "confidence": 0.60,
                     "model_real_probability": 0.40,
+                    "ml_reliability": 1.0,
                     "model_results": {k: "Fake News" for k in self.models},
                     "model_confidences": {k: 0.60 for k in self.models},
                 }
 
         class TrustedVerifierStub:
-            def verify(self, text: str):
+            def verify(self, text: str, title: str = ""):
                 return {
-                    "claim_checked": "BBC UK announcement",
-                    "truth_classification": "LIKELY TRUE (Found in 1 authentic source)",
+                    "claim_checked": "UK safety guidance",
+                    "context_status": "SUPPORTED",
+                    "context_match_score": 0.90,
+                    "online_real_probability": 0.85,
+                    "truth_classification": "LIKELY TRUE (1 context-matched trusted source)",
                     "confidence_score": 0.85,
-                    "reasoning": "Corroborated by 1 authentic report(s): BBC.",
-                    "trusted_evidence": [{"source": "BBC", "title": "Official report", "url": "https://www.bbc.com/news/1", "date": "Today"}],
+                    "reasoning": "Context-matched in 1 trusted report (BBC).",
+                    "trusted_evidence": [
+                        {
+                            "source": "BBC",
+                            "title": "Official report",
+                            "url": "https://www.bbc.com/news/1",
+                            "date": "Today",
+                            "stance": "supports",
+                            "context_score": 0.90,
+                        }
+                    ],
+                    "refuting_evidence": [],
+                    "mismatched_sources": [],
                     "other_sources": [],
                 }
 
@@ -348,9 +363,139 @@ def test_trusted_source_50_50_confidence_blend():
         )
         assert res.status_code == 201
         body = res.json()
-        # 50% from trusted source + 50% * 0.40 from models = 0.70 True
+        # 68% from 1 context-matched trusted source (0.85) + 32% * 0.40 from models = 0.706 True
         assert body["prediction"] == "Not A Fake News"
-        assert body["confidence"] == 0.70
+        assert body["confidence"] == 0.706
+        assert body["scoring_breakdown"]["context_status"] == "SUPPORTED"
+
+
+def test_context_mismatch_rejects_false_corroboration():
+    """Ensure unrelated death articles (e.g. wife's death) do NOT corroborate 'Nawaz Sharif Died'."""
+    from verifier import NewsVerifier
+
+    verifier = NewsVerifier(enable_llm_context=False)
+    sample_articles = [
+        {
+            "source": "The Guardian",
+            "source_url": "https://www.theguardian.com",
+            "title": "Nawaz Sharif granted 12 hours' parole after wife's death",
+            "snippet": "Former Pakistan PM attends funeral of Kulsoom Nawaz.",
+            "url": "https://www.theguardian.com/world/2018",
+            "date": "Wed, 12 Sep 2018 07:00:00 GMT",
+            "query_kind": "claim",
+            "is_trusted": True,
+        },
+        {
+            "source": "BBC",
+            "source_url": "https://www.bbc.com",
+            "title": "Kulsoom Nawaz: Ex-Pakistan PM's wife dies in London",
+            "snippet": "Wife of Nawaz Sharif dies after cancer treatment.",
+            "url": "https://www.bbc.com/news/2018",
+            "date": "Tue, 11 Sep 2018 07:00:00 GMT",
+            "query_kind": "claim",
+            "is_trusted": True,
+        },
+        {
+            "source": "India Today",
+            "source_url": "https://www.indiatoday.in",
+            "title": "Shehbaz Sharif, Nawaz reach Doha to condole former Qatar emir's death",
+            "snippet": "",
+            "url": "https://www.indiatoday.in/world/2026",
+            "date": "Mon, 13 Jul 2026 07:00:00 GMT",
+            "query_kind": "claim",
+            "is_trusted": False,
+        },
+    ]
+
+    verifier._gather_multi_angle_evidence = lambda profile, primary_query: (sample_articles, None)
+    online_out = verifier.verify("Nawaz Sharif Died")
+    assert online_out["trusted_evidence"] == []
+    assert online_out["context_status"] in {"CONTEXT_MISMATCH", "REFUTED"}
+    assert online_out["online_real_probability"] < 0.25
+
+    fused = api_main._compute_contextual_verdict(
+        ml_output={
+            "prediction": "Not A Fake News",
+            "confidence": 0.54,
+            "model_real_probability": 0.54,
+            "raw_model_real_probability": 0.70,
+            "ml_reliability": 0.20,
+        },
+        online_result=online_out,
+    )
+    assert fused["prediction"] == "Fake News"
+    assert fused["confidence"] >= 0.70
+
+
+def test_refutation_evidence_detects_hoax_with_curly_apostrophe():
+    """Ensure NASA / fact-check refutations are never counted as supporting a flat-earth claim."""
+    from verifier import NewsVerifier
+
+    verifier = NewsVerifier(enable_llm_context=False)
+    articles = [
+        {
+            "source": "NASA (.gov)",
+            "source_url": "https://www.nasa.gov",
+            "title": "How Do We Know the Earth Isn’t Flat? We Asked a NASA Expert",
+            "snippet": "",
+            "url": "https://www.nasa.gov/episode-53",
+            "date": "Tue, 11 Mar 2025 07:00:00 GMT",
+            "query_kind": "claim",
+            "is_trusted": True,
+        },
+        {
+            "source": "www.aap.com.au",
+            "source_url": "https://www.aap.com.au",
+            "title": "No, NASA didn't admit the earth is flat",
+            "snippet": "Fact check: false social media claim.",
+            "url": "https://www.aap.com.au/factcheck/1",
+            "date": "Tue, 22 Jul 2025 07:00:00 GMT",
+            "query_kind": "claim",
+            "is_trusted": True,
+        },
+    ]
+    verifier._gather_multi_angle_evidence = lambda profile, primary_query: (articles, None)
+    online_out = verifier.verify("Earth is flat and NASA admitted it")
+    assert online_out["context_status"] == "REFUTED"
+    assert online_out["trusted_evidence"] == []
+    assert len(online_out["refuting_evidence"]) == 2
+    assert online_out["online_real_probability"] < 0.15
+
+
+def test_core_action_and_living_status_matching():
+    """Ensure death claims require death concepts (rejecting 'Imran Khan Adiala jail' non-death hits) and alive claims match Wikipedia."""
+    from verifier import NewsVerifier
+
+    verifier = NewsVerifier(enable_llm_context=False)
+    jail_articles = [
+        {
+            "source": "Dawn",
+            "source_url": "https://www.dawn.com",
+            "title": "Imran Khan appears in Adiala jail court hearing today",
+            "snippet": "Former PM Imran Khan attended proceedings in Adiala jail.",
+            "url": "https://www.dawn.com/news/1",
+            "date": "Mon, 21 Dec 2026 07:00:00 GMT",
+            "query_kind": "claim",
+            "is_trusted": True,
+        }
+    ]
+    wiki_alive = {
+        "title": "Imran Khan",
+        "description": "Pakistani politician",
+        "extract": "Imran Ahmed Khan Niazi (born 5 October 1952) is a Pakistani politician and former cricketer.",
+        "url": "https://en.wikipedia.org/wiki/Imran_Khan",
+    }
+    verifier._gather_multi_angle_evidence = lambda profile, primary_query: (jail_articles, wiki_alive)
+
+    death_out = verifier.verify("Imran Khan died in Adiala jail today")
+    assert death_out["trusted_evidence"] == []
+    assert death_out["context_status"] == "REFUTED"
+    assert death_out["online_real_probability"] < 0.15
+
+    alive_out = verifier.verify("Imran Khan is alive")
+    assert alive_out["context_status"] == "SUPPORTED"
+    assert len(alive_out["trusted_evidence"]) >= 1
+    assert alive_out["online_real_probability"] >= 0.75
 
 
 def test_analyst_chat_requires_auth_and_replies():

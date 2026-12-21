@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional
 
 from bson import ObjectId
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -68,6 +69,7 @@ def _serialize_prediction(doc: Dict[str, Any]) -> Dict[str, Any]:
         "model_results": doc.get("model_results", {}),
         "model_confidences": doc.get("model_confidences", {}),
         "online_verification": doc.get("online_verification"),
+        "scoring_breakdown": doc.get("scoring_breakdown"),
         "user_feedback": doc.get("user_feedback"),
         "notes": doc.get("notes"),
         "created_at": doc.get("created_at"),
@@ -296,6 +298,111 @@ async def read_current_profile(current_user: Dict[str, Any] = Depends(get_curren
 # ---------------------------------------------------------------------------
 # Protected AI Inference & Evaluation Metrics Routes
 # ---------------------------------------------------------------------------
+def _compute_contextual_verdict(
+    ml_output: Dict[str, Any],
+    online_result: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    Fuse calibrated ML probabilities with context-matched online verification evidence
+    using reliability-aware dynamic weights.
+    """
+    model_real_prob = ml_output.get("model_real_probability")
+    if model_real_prob is None:
+        model_real_prob = (
+            ml_output["confidence"]
+            if ml_output["prediction"] == "Not A Fake News"
+            else (1.0 - ml_output["confidence"])
+        )
+    model_real_prob = float(model_real_prob)
+    raw_ml_real_prob = float(ml_output.get("raw_model_real_probability", model_real_prob))
+    ml_reliability = float(ml_output.get("ml_reliability", 1.0))
+
+    if online_result is None or online_result.get("context_status") == "UNAVAILABLE":
+        final_prediction = "Not A Fake News" if model_real_prob >= 0.5 else "Fake News"
+        final_confidence = model_real_prob if final_prediction == "Not A Fake News" else (1.0 - model_real_prob)
+        return {
+            "prediction": final_prediction,
+            "confidence": round(final_confidence, 4),
+            "scoring_breakdown": {
+                "ml_weight": 1.0,
+                "online_weight": 0.0,
+                "ml_real_probability": round(model_real_prob, 4),
+                "raw_ml_real_probability": round(raw_ml_real_prob, 4),
+                "ml_reliability": round(ml_reliability, 4),
+                "online_real_probability": None,
+                "context_status": "UNAVAILABLE" if online_result else "SKIPPED",
+                "context_match_score": 0.0,
+                "final_real_probability": round(model_real_prob, 4),
+            },
+        }
+
+    trusted_ev = online_result.get("trusted_evidence") or []
+    refuting_ev = online_result.get("refuting_evidence") or []
+    mismatched_ev = online_result.get("mismatched_sources") or []
+
+    context_status = online_result.get("context_status")
+    if not context_status:
+        if refuting_ev and not trusted_ev:
+            context_status = "REFUTED"
+        elif trusted_ev:
+            context_status = "SUPPORTED"
+        elif mismatched_ev:
+            context_status = "CONTEXT_MISMATCH"
+        else:
+            context_status = "UNVERIFIED"
+
+    online_real_prob = online_result.get("online_real_probability")
+    if online_real_prob is None:
+        if context_status == "SUPPORTED":
+            online_real_prob = max(0.75, float(online_result.get("confidence_score") or 0.85))
+        elif context_status == "REFUTED":
+            online_real_prob = min(0.15, 1.0 - float(online_result.get("confidence_score") or 0.85))
+        elif context_status == "CONTEXT_MISMATCH":
+            online_real_prob = 0.18
+        else:
+            online_real_prob = 0.30
+    online_real_prob = float(online_real_prob)
+
+    if context_status == "SUPPORTED":
+        if len(trusted_ev) >= 2:
+            base_online_w = 0.78
+            online_weight = min(0.88, base_online_w + (1.0 - ml_reliability) * 0.12)
+        elif len(trusted_ev) == 1:
+            base_online_w = 0.68
+            online_weight = min(0.84, base_online_w + (1.0 - ml_reliability) * 0.12)
+        else:
+            online_weight = 0.45
+    elif context_status == "REFUTED":
+        online_weight = min(0.90, 0.80 + (1.0 - ml_reliability) * 0.10)
+    elif context_status == "CONTEXT_MISMATCH":
+        online_weight = min(0.85, 0.72 + (1.0 - ml_reliability) * 0.12)
+    else:
+        # Short/unseen claims with zero online evidence shouldn't be rubber-stamped by ML priors.
+        online_weight = 0.65 if ml_reliability < 0.55 else 0.20
+
+    online_weight = round(max(0.0, min(1.0, online_weight)), 4)
+    ml_weight = round(1.0 - online_weight, 4)
+    final_real_prob = (online_weight * online_real_prob) + (ml_weight * model_real_prob)
+    final_prediction = "Not A Fake News" if final_real_prob >= 0.5 else "Fake News"
+    final_confidence = final_real_prob if final_prediction == "Not A Fake News" else (1.0 - final_real_prob)
+
+    return {
+        "prediction": final_prediction,
+        "confidence": round(final_confidence, 4),
+        "scoring_breakdown": {
+            "ml_weight": ml_weight,
+            "online_weight": online_weight,
+            "ml_real_probability": round(model_real_prob, 4),
+            "raw_ml_real_probability": round(raw_ml_real_prob, 4),
+            "ml_reliability": round(ml_reliability, 4),
+            "online_real_probability": round(online_real_prob, 4),
+            "context_status": context_status,
+            "context_match_score": float(online_result.get("context_match_score", 0.0)),
+            "final_real_probability": round(final_real_prob, 4),
+        },
+    }
+
+
 @app.post("/predict", response_model=PredictResponse, status_code=status.HTTP_201_CREATED, tags=["AI"])
 async def predict_news(
     payload: PredictRequest,
@@ -304,8 +411,8 @@ async def predict_news(
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
     """
-    Run fake-news classification using pre-loaded models (and optional trusted-source
-    web corroboration), then persist the prediction log to MongoDB.
+    Run fake-news classification using pre-loaded models (and optional context-matched
+    trusted-source web corroboration), then persist the prediction log to MongoDB.
     """
     registry: ModelRegistry = request.app.state.model_registry
     if not registry.loaded:
@@ -314,29 +421,17 @@ async def predict_news(
             detail="ML models are not loaded yet. Ask an administrator to run or reload the pipeline.",
         )
 
-    ml_output = registry.predict_claim(text=payload.text, title=payload.title)
+    ml_output = await run_in_threadpool(registry.predict_claim, text=payload.text, title=payload.title)
 
     online_result = None
     if payload.run_online_check:
         verifier: NewsVerifier = request.app.state.online_verifier
-        online_result = verifier.verify(payload.text)
+        online_result = await run_in_threadpool(verifier.verify, payload.text, title=payload.title)
 
-    # Blend verdict confidence: when corroborated by trusted sources, grant 50% True-news
-    # confidence from the trusted list and weight the remaining 50% by the ML models.
-    final_prediction = ml_output["prediction"]
-    final_confidence = ml_output["confidence"]
-    model_real_prob = ml_output.get("model_real_probability")
-    if model_real_prob is None:
-        model_real_prob = (
-            ml_output["confidence"]
-            if ml_output["prediction"] == "Not A Fake News"
-            else (1.0 - ml_output["confidence"])
-        )
-
-    if online_result and len(online_result.get("trusted_evidence") or []) > 0:
-        blended_real_prob = 0.50 + (0.50 * model_real_prob)
-        final_prediction = "Not A Fake News"
-        final_confidence = round(blended_real_prob, 4)
+    fused = _compute_contextual_verdict(ml_output=ml_output, online_result=online_result)
+    final_prediction = fused["prediction"]
+    final_confidence = fused["confidence"]
+    scoring_breakdown = fused["scoring_breakdown"]
 
     now = datetime.now(timezone.utc)
     record = {
@@ -350,6 +445,7 @@ async def predict_news(
         "model_results": ml_output["model_results"],
         "model_confidences": ml_output["model_confidences"],
         "online_verification": online_result,
+        "scoring_breakdown": scoring_breakdown,
         "user_feedback": None,
         "notes": None,
         "created_at": now,
@@ -368,6 +464,7 @@ async def predict_news(
         model_results=record["model_results"],
         model_confidences=record["model_confidences"],
         online_verification=record["online_verification"],
+        scoring_breakdown=record["scoring_breakdown"],
         user_feedback=None,
         notes=None,
         created_at=now,
@@ -383,7 +480,8 @@ async def consult_ai_analyst(
     """Consult the Gemini AI Analyst chatbot about a verified news claim and its evidence."""
     bot: NewsAnalystBot = getattr(request.app.state, "analyst_bot", None) or NewsAnalystBot()
     try:
-        reply = bot.reply(
+        reply = await run_in_threadpool(
+            bot.reply,
             claim_title=payload.claim_title,
             claim_text=payload.claim_text,
             verdict=payload.verdict,
